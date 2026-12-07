@@ -14,11 +14,11 @@ async function load(){if(engine)return;status('Downloading conversion engine…'
 const wrapper=URL.createObjectURL(new Blob(['import "'+worker+'";'],{type:'text/javascript'}));try{const [coreURL,wasmURL]=await Promise.all([blob(core+'/ffmpeg-core.js','text/javascript'),blob(core+'/ffmpeg-core.wasm','application/wasm')]);try{await e.load({classWorkerURL:wrapper,coreURL,wasmURL});}finally{URL.revokeObjectURL(coreURL);URL.revokeObjectURL(wasmURL);}}finally{URL.revokeObjectURL(wrapper);}}
 async function mediaStats(M,blob){
  const input=new M.Input({source:new M.BlobSource(blob),formats:M.ALL_FORMATS});
- try{const seconds=await input.computeDuration();if(!Number.isFinite(seconds)||seconds<=0)throw Error('Unknown duration');return {seconds,rate:blob.size*8/seconds};}finally{input.dispose();}
+ try{const seconds=await input.computeDuration();if(!Number.isFinite(seconds)||seconds<=0)throw Error('Unknown duration');const track=await input.getPrimaryVideoTrack();let frames=null,fps=null;try{if(track){const p=await track.computePacketStats();frames=p.packetCount;fps=p.averagePacketRate;}}catch(err){console.warn('Frame stats unavailable',err);}return {seconds,rate:blob.size*8/seconds,frames,fps};}finally{input.dispose();}
 }
 function showStats(q,src,dst,elapsed){
  const el=document.createElement('p');el.style.whiteSpace='pre-line';
- const fmt=(x)=>x?(x.rate/1e6).toFixed(2)+' Mbps · '+x.seconds.toFixed(2)+' s':'Unavailable';
+ const fmt=(x)=>x?(x.rate/1e6).toFixed(2)+' Mbps · '+x.seconds.toFixed(2)+' s'+(Number.isFinite(x.fps)?' · '+x.fps.toFixed(3)+' FPS · '+x.frames+' frames':''):'Unavailable';
  const ratio=(q.outputBytes/q.file.size-1)*100;
  el.textContent='Source: '+(q.file.size/1048576).toFixed(1)+' MiB · '+fmt(src)+'\nOutput: '+(q.outputBytes/1048576).toFixed(1)+' MiB · '+fmt(dst)+'\nSize change: '+(ratio>=0?'+':'')+ratio.toFixed(1)+'% · Time: '+elapsed.toFixed(1)+' s'+(src&&elapsed>0?' · '+(src.seconds/elapsed).toFixed(2)+'× real time':'')+(q.targetRate?'\nRequested: '+(q.targetRate/1e6).toFixed(2)+' Mbps':'');
  q.el.append(el);
@@ -31,9 +31,14 @@ async function turbo(file,q){
  const input=new M.Input({source:new M.BlobSource(file),formats:M.ALL_FORMATS});
  try{
  const sourceStats=await mediaStats(M,file);q.sourceStats=sourceStats;const choice=$('bitrate')?.value||'source';const targetRate=choice==='source'?Math.max(100000,Math.round(sourceStats.rate)):Number(choice)*1000000;q.targetRate=targetRate;
+ const fps=sourceStats.fps; if(!Number.isFinite(fps)||fps<=0)throw Error('Cannot determine source frame rate');
  const target=new M.BufferTarget();
  const output=new M.Output({format:new M.Mp4OutputFormat(),target});
- const conversion=await M.Conversion.init({input,output,video:{width:640,height:480,fit:'fill',codec:'avc',bitrate:targetRate,hardwareAcceleration:'prefer-hardware',forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'}});
+ const originalConfigure=VideoEncoder.prototype.configure;
+ const configLog=[]; const wrappedConfigure=function(config){configLog.push(JSON.stringify(config));$('log').textContent=configLog.join('\n');return originalConfigure.call(this,config);};
+ VideoEncoder.prototype.configure=wrappedConfigure;
+ try {
+ const conversion=await M.Conversion.init({input,output,video:{width:640,height:480,fit:'fill',codec:'avc',quality:new M.Quality({bitrate:targetRate,bitrateMode:'constant'}),frameRate:fps,hardwareAcceleration:'prefer-hardware',forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'}});
  if(!conversion.isValid||conversion.discardedTracks.length)throw Error('Unsupported input or encoder');
  turboJob=conversion;
  if(cancelled){await conversion.cancel();throw Error('Cancelled');}
@@ -42,6 +47,7 @@ async function turbo(file,q){
  await conversion.execute();
  if(!target.buffer||!target.buffer.byteLength)throw Error('Empty output');
  return new Uint8Array(target.buffer);
+ }finally{if(VideoEncoder.prototype.configure===wrappedConfigure)VideoEncoder.prototype.configure=originalConfigure;}
  }finally{turboJob=null;input.dispose();}
 }
 async function run(){if(busy)return;busy=true;cancelled=false;refresh();let jobs=queue.filter(q=>q.state==='ready'||q.state==='failed');try{for(let i=0;i<jobs.length&&!cancelled;i++){const q=jobs[i];const jobStart=performance.now();q.targetRate=null;q.sourceStats=null;active=q;q.state='running';q.bar.value=0;q.info.textContent='Preparing…';status('Converting '+(i+1)+' of '+jobs.length);duration=0;started=performance.now();logs='';$('log').textContent='';const input=mode==='analog'?'input.mp4':'input.ts';const output='output.mp4';try{let data=null;let usedTurbo=false;if(mode==='analog'&&$('method').value==='turbo'){try{q.info.textContent='Starting Turbo…';data=await turbo(q.file,q);usedTurbo=true;}catch(err){if(cancelled)throw err;status('Turbo unavailable — using High Quality: '+err.message);q.bar.value=0;q.info.textContent='Switching to FFmpeg…';}}if(!data){if(cancelled)throw Error('Cancelled');await load();if(cancelled)throw Error('Cancelled');await engine.writeFile(input,new Uint8Array(await q.file.arrayBuffer()));if(cancelled)break;const args=mode==='analog'?['-i',input,'-vf','scale=640:480,setsar=1','-c:v','libx264','-preset','fast','-crf','17','-pix_fmt','yuv420p','-movflags','+faststart',output]:['-i',input,'-map','0:v:0','-map','0:a?','-c','copy','-movflags','+faststart',output];started=performance.now();const code=await engine.exec(args);if(code!==0)throw Error('FFmpeg exited with code '+code);data=await engine.readFile(output);}if(cancelled)break;const outputBlob=new Blob([data],{type:'video/mp4'});const elapsed=(performance.now()-jobStart)/1000;const url=URL.createObjectURL(outputBlob);urls.push(url);const link=document.createElement('a');link.className='download';link.href=url;link.download=q.file.name.replace(/\.[^.]+$/,'')+(mode==='analog'?'_fixed.mp4':'.mp4');link.textContent='Download '+link.download;const video=document.createElement('video');video.controls=true;video.preload='none';video.src=url;q.el.append(video,link);q.bar.value=100;q.info.textContent='Complete · '+(usedTurbo?'Turbo · ':mode==='analog'?'High Quality · ':'')+(data.length/1048576).toFixed(1)+' MB';q.state='done';q.outputBytes=data.length;let src=q.sourceStats,dst=null;try{const M=await import('https://cdn.jsdelivr.net/npm/mediabunny@1.66.5/+esm');if(!src)src=await mediaStats(M,q.file);dst=await mediaStats(M,outputBlob);}catch(err){console.warn('Statistics unavailable',err);}showStats(q,src,dst,elapsed);}catch(err){q.state=cancelled?'ready':'failed';q.info.textContent=cancelled?'Cancelled':('Failed: '+err.message+' (see technical log)');}finally{if(engine){for(const f of [input,output])try{await engine.deleteFile(f);}catch{}}active=null;}}status(cancelled?'Cancelled.':jobs.filter(q=>q.state==='done').length+' of '+jobs.length+' converted. Download your files above.');}catch(err){status(cancelled?'Cancelled.':'Engine failed: '+err.message);if(engine)engine.terminate();engine=null;}finally{if(active&&active.state==='running'){active.state='ready';active.info.textContent='Cancelled';}active=null;busy=false;refresh();}}
