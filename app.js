@@ -21,7 +21,7 @@ async function turbo(file,q){
  try{
  const target=new M.BufferTarget();
  const output=new M.Output({format:new M.Mp4OutputFormat(),target});
- const conversion=await M.Conversion.init({input,output,video:{width:640,height:480,fit:'fill',codec:'avc',bitrate:8000000,hardwareAcceleration:'prefer-hardware',forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'}});
+ const conversion=await M.Conversion.init({input,output,video:{width:640,height:480,fit:'fill',codec:'avc',bitrate:4000000,hardwareAcceleration:'prefer-hardware',forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'}});
  if(!conversion.isValid||conversion.discardedTracks.length)throw Error('Unsupported input or encoder');
  turboJob=conversion;
  if(cancelled){await conversion.cancel();throw Error('Cancelled');}
