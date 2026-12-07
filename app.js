@@ -38,7 +38,7 @@ async function turbo(file,q){
  const configLog=[]; const wrappedConfigure=function(config){configLog.push(JSON.stringify(config));$('log').textContent=configLog.join('\n');return originalConfigure.call(this,config);};
  VideoEncoder.prototype.configure=wrappedConfigure;
  try {
- const conversion=await M.Conversion.init({input,output,video:{width:640,height:480,fit:'fill',codec:'avc',quality:new M.Quality({bitrate:targetRate,bitrateMode:'variable'}),frameRate:fps,hardwareAcceleration:'prefer-hardware',forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'}});
+ const conversion=await M.Conversion.init({input,output,video:{width:640,height:480,fit:'fill',codec:'avc',quality:new M.Quality({bitrate:targetRate,bitrateMode:'constant'}),frameRate:fps,hardwareAcceleration:'prefer-hardware',forceTranscode:true,allowTransformationMetadata:false},audio:{codec:'aac'}});
  if(!conversion.isValid||conversion.discardedTracks.length)throw Error('Unsupported input or encoder');
  turboJob=conversion;
  if(cancelled){await conversion.cancel();throw Error('Cancelled');}
