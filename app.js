@@ -34,7 +34,7 @@ async function turbo(file,q){
  if(cancelled)throw Error('Cancelled');
  const input=new M.Input({source:new M.BlobSource(file),formats:M.ALL_FORMATS});
  try{
- const sourceStats=await mediaStats(M,file);q.sourceStats=sourceStats;const choice='8';const quantizer=choice.startsWith('q')?Number(choice.slice(1)):null;const targetRate=quantizer!==null?null:choice==='source'?Math.max(100000,Math.round(sourceStats.rate)):Number(choice)*1000000;q.targetRate=targetRate;q.quantizer=quantizer;const quality=targetRate;if(q.sample&&q.sampleStart>=sourceStats.seconds)throw Error('Sample start is beyond the recording');
+ const sourceStats=await mediaStats(M,file);q.sourceStats=sourceStats;const choice='4';const quantizer=choice.startsWith('q')?Number(choice.slice(1)):null;const targetRate=quantizer!==null?null:choice==='source'?Math.max(100000,Math.round(sourceStats.rate)):Number(choice)*1000000;q.targetRate=targetRate;q.quantizer=quantizer;const quality=targetRate;if(q.sample&&q.sampleStart>=sourceStats.seconds)throw Error('Sample start is beyond the recording');
  const fps=sourceStats.fps; if(!Number.isFinite(fps)||fps<=0)throw Error('Cannot determine source frame rate');
  if(q.method==='hevc'){const support=await VideoEncoder.isConfigSupported({codec:'hvc1.1.6.L93.B0',width:640,height:480,framerate:fps,bitrate:targetRate,bitrateMode:'constant',hardwareAcceleration:'prefer-hardware'});if(!support.supported)throw Error('HEVC encoding is not supported by this browser/device');}
  const target=new M.BufferTarget();
